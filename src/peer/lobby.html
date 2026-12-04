@@ -1,0 +1,58 @@
+    <div id="home-screen" class="screen active">
+      <header class="home-header">
+        <span class="app-brand"><span class="brand-suit" aria-hidden="true">♠</span> 三打一</span>
+        <button id="show-rules" class="btn btn-small btn-white"><img class="icon" src="assets/icons/book-open.svg" alt="">游戏规则</button>
+      </header>
+      <main class="lobby-content peer-lobby">
+        <div class="peer-intro">
+          <h1>好友对局</h1>
+          <p>四个人各自打开这个 HTML。由一人开桌，再逐个交换邀请码和回复码。</p>
+          <label for="peer-name">你的昵称</label>
+          <input id="peer-name" type="text" placeholder="输入昵称" maxlength="24" autocomplete="nickname">
+        </div>
+        <div class="peer-options">
+          <section class="peer-card" aria-labelledby="peer-host-title">
+            <h2 id="peer-host-title">创建房间</h2>
+            <div class="home-settlement-settings"><label>底分 <input type="number" id="base-score-input" min="0" step="1" value="1"></label><label>加分 <input type="number" id="level-score-input" min="0" step="1" value="1"></label></div>
+            <label class="peer-check"><input id="peer-use-stun" type="checkbox">异地联机时使用公共 STUN 发现地址</label>
+            <button id="create-room-btn" class="btn btn-primary"><img class="icon" src="assets/icons/plus.svg" alt="">开一桌</button>
+          </section>
+          <section id="join-room-panel" class="peer-card" aria-labelledby="peer-join-title">
+            <h2 id="peer-join-title">加入好友</h2>
+            <input id="room-id" type="hidden">
+            <label for="peer-invite-in">房主发来的邀请码</label>
+            <textarea id="peer-invite-in" rows="3" spellcheck="false" placeholder="粘贴完整邀请码"></textarea>
+            <button id="confirm-join-btn" class="btn btn-primary">生成回复码</button>
+            <div id="peer-reply-result" class="peer-fields hidden">
+              <label for="peer-reply-out">发给房主的回复码</label>
+              <textarea id="peer-reply-out" rows="3" readonly spellcheck="false"></textarea>
+              <div class="peer-actions">
+                <button id="peer-copy-reply" class="btn btn-primary">复制回复码</button>
+                <button id="peer-cancel-join" class="btn btn-secondary">取消此次连接</button>
+              </div>
+            </div>
+          </section>
+        </div>
+        <p id="peer-status" role="status"></p>
+      </main>
+    </div>
+
+    <dialog id="peer-invite-dialog" aria-labelledby="peer-invite-title">
+      <div class="peer-dialog-header">
+        <h2 id="peer-invite-title">邀请好友</h2>
+        <button id="peer-close-invites" class="btn btn-small btn-secondary">关闭</button>
+      </div>
+      <p id="peer-invite-status" role="status"></p>
+      <button id="peer-new-invite" class="btn btn-primary">生成邀请码</button>
+      <div id="peer-offer-form" class="peer-fields hidden">
+        <label for="peer-invite-out">发给好友的邀请码</label>
+        <textarea id="peer-invite-out" rows="3" readonly spellcheck="false"></textarea>
+        <button id="peer-copy-invite" class="btn btn-secondary">复制邀请码</button>
+        <label for="peer-reply-in">好友发回的回复码</label>
+        <textarea id="peer-reply-in" rows="3" placeholder="粘贴完整回复码" spellcheck="false"></textarea>
+        <div class="peer-actions">
+          <button id="peer-accept-reply" class="btn btn-primary">连接好友</button>
+          <button id="peer-cancel-invite" class="btn btn-secondary">取消此次邀请</button>
+        </div>
+      </div>
+    </dialog>

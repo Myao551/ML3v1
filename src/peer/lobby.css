@@ -1,0 +1,98 @@
+.peer-lobby {
+  width: min(100% - 32px, 760px);
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+
+.peer-lobby h1, .peer-card h2, .peer-dialog-header h2, .peer-lobby p {
+  margin: 0;
+}
+
+.peer-lobby #peer-name {
+  width: min(100%, 320px);
+}
+
+.peer-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.peer-intro, .peer-card, .peer-fields {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+
+.peer-intro, .peer-card, #peer-invite-dialog {
+  padding: 20px;
+  border: 1px solid #a8c6c7;
+  border-radius: 16px;
+  background: #fffdf8;
+  color: #183f43;
+}
+
+.peer-card .btn, .peer-fields > .btn {
+  justify-self: start;
+}
+
+.peer-card .home-settlement-settings {
+  justify-content: start;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  margin: 2px 0;
+}
+
+.peer-check, .peer-actions, .peer-dialog-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.peer-actions {
+  flex-wrap: wrap;
+}
+
+.peer-dialog-header {
+  justify-content: space-between;
+}
+
+.peer-lobby #peer-name, .peer-fields textarea, .peer-card textarea {
+  padding: 9px 12px;
+  border: 1px solid #8daeb0;
+  border-radius: 8px;
+  color: #163639;
+  background: #fff;
+  font: inherit;
+}
+
+.peer-fields textarea, .peer-card textarea {
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  resize: vertical;
+  font: 0.85rem monospace;
+}
+
+#peer-invite-dialog {
+  box-sizing: border-box;
+  margin: auto;
+  width: min(520px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+
+#peer-invite-dialog::backdrop {
+  background: #142e38a6;
+}
+
+#peer-status:not(:empty) {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fffdf8;
+}
+
+@media (max-width: 650px) {
+  .peer-options { grid-template-columns: 1fr; }
+}

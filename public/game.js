@@ -32,6 +32,7 @@ function createInitialGameState() { return {
   countdownKey: null
 }; }
 const gameState = createInitialGameState();
+const peerMode = typeof window.PeerLobby === 'function';
 let accountUser = null;
 
 const COUNTDOWN_SECONDS = {
@@ -116,10 +117,9 @@ function getSessionId() {
 
 function setJoinBusy(isBusy) {
   gameState.joiningRoom = isBusy;
-  elements.createRoomBtn.disabled = isBusy;
-  elements.quickJoinBtn.disabled = isBusy;
-  elements.joinRoomBtn.disabled = isBusy;
-  elements.confirmJoinBtn.disabled = isBusy;
+  for (const button of [elements.createRoomBtn, elements.quickJoinBtn, elements.joinRoomBtn, elements.confirmJoinBtn]) {
+    if (button) button.disabled = isBusy;
+  }
 }
 
 function getSettlementSettingsFromInputs() {
@@ -182,7 +182,7 @@ function clearCountdown() {
 function init() {
   // 检查URL参数
   const urlParams = new URLSearchParams(window.location.search);
-  const roomIdFromUrl = urlParams.get('room');
+  const roomIdFromUrl = peerMode ? null : urlParams.get('room');
 
   if (roomIdFromUrl) {
     elements.roomIdInput.value = roomIdFromUrl;
@@ -191,16 +191,18 @@ function init() {
   }
 
   // 事件监听
-  elements.createRoomBtn.addEventListener('click', createRoom);
-  elements.quickJoinBtn.addEventListener('click', quickJoinRoom);
   elements.hintBtn.addEventListener('click', suggestPlay);
-  elements.joinRoomBtn.addEventListener('click', () => {
-    elements.joinRoomPanel.classList.toggle('hidden');
-    const expanded = !elements.joinRoomPanel.classList.contains('hidden');
-    elements.joinRoomBtn.setAttribute('aria-expanded', String(expanded));
-    if (expanded) elements.roomIdInput.focus();
-  });
-  elements.confirmJoinBtn.addEventListener('click', joinRoom);
+  if (!peerMode) {
+    elements.createRoomBtn.addEventListener('click', createRoom);
+    elements.quickJoinBtn.addEventListener('click', quickJoinRoom);
+    elements.joinRoomBtn.addEventListener('click', () => {
+      elements.joinRoomPanel.classList.toggle('hidden');
+      const expanded = !elements.joinRoomPanel.classList.contains('hidden');
+      elements.joinRoomBtn.setAttribute('aria-expanded', String(expanded));
+      if (expanded) elements.roomIdInput.focus();
+    });
+    elements.confirmJoinBtn.addEventListener('click', joinRoom);
+  }
   elements.showRulesBtn.addEventListener('click', (e) => {
     e.preventDefault();
     elements.rulesModal.classList.remove('hidden');
@@ -213,7 +215,10 @@ function init() {
   elements.readyBtn.addEventListener('click', toggleReady);
   elements.playBtn.addEventListener('click', handlePlayBtnClick);
   elements.passBtn.addEventListener('click', () => placeBid('pass'));
-  elements.copyLinkBtn.addEventListener('click', copyInviteLink);
+  elements.copyLinkBtn.addEventListener('click', () => {
+    if (peerMode) window.accountLobby.openInvites();
+    else copyInviteLink();
+  });
   elements.leaveRoomBtn.addEventListener('click', requestLeaveRoom);
   elements.resultLeaveBtn.addEventListener('click', requestLeaveRoom);
   elements.cancelLeaveBtn.addEventListener('click', cancelLeaveRoom);
@@ -291,14 +296,16 @@ function init() {
     }
   });
 
-  window.accountLobby = new window.AccountLobby({
+  const Lobby = peerMode ? window.PeerLobby : window.AccountLobby;
+  window.accountLobby = new Lobby({
     onAuthenticated(user) {
       accountUser = user;
       gameState.playerName = user.displayName;
       gameState.sessionId = user.id;
-      const invitedRoom = new URLSearchParams(window.location.search).get('room');
+      const invitedRoom = peerMode ? null : new URLSearchParams(window.location.search).get('room');
       if (invitedRoom) { elements.roomIdInput.value = invitedRoom; joinRoom(); }
     },
+    onCreate: createRoom,
     onJoin(roomId) { elements.roomIdInput.value = roomId; joinRoom(); },
     onAuthLost() { accountUser = null; returnToLobby(); }
   });
@@ -313,7 +320,7 @@ function connectSocket() {
     gameState.socket.disconnect();
   }
 
-  gameState.socket = io();
+  gameState.socket = peerMode ? window.accountLobby.createSocket() : io();
 
   gameState.socket.on('connect', () => {
     console.log('Connected to server');
@@ -503,6 +510,7 @@ function connectSocket() {
     addChatMessage('系统', `${gameState.players[data.player]?.name || '玩家'} 已自动操作`);
   });
   gameState.socket.on('disconnect', () => {
+    if (peerMode) { window.accountLobby.disconnected(); return; }
     elements.gameStatus.textContent = '连接中断，正在重连…';
     gameState.hintRequest = null;
     updateActionButton();
@@ -579,7 +587,13 @@ function joinRoom() {
   const socket = gameState.socket;
   socket.timeout(10000).emit('join-room', roomId, { name, sessionId: gameState.sessionId }, (error, response) => {
     if (socket !== gameState.socket || !accountUser) return;
-    if (error) { setJoinBusy(false); notify('加入房间超时，请重试'); return; }
+    if (error || (peerMode && !response?.success)) {
+      setJoinBusy(false);
+      const message = error ? '加入房间超时，请重试' : response.error;
+      if (peerMode) window.accountLobby.joinFailed(message);
+      else notify(message);
+      return;
+    }
     if (response.success) {
       gameState.roomId = response.roomId;
       gameState.playerId = response.playerId;
@@ -623,12 +637,14 @@ function enterGame() {
   setJoinBusy(false);
   elements.roomIdDisplay.textContent = `房间：${gameState.roomId}`;
   elements.myName.textContent = gameState.playerName;
-  localStorage.setItem('sanda1-player-name', gameState.playerName);
-  localStorage.setItem('sanda1-last-room', gameState.roomId);
+  if (!peerMode) {
+    localStorage.setItem('sanda1-player-name', gameState.playerName);
+    localStorage.setItem('sanda1-last-room', gameState.roomId);
 
-  const url = new URL(window.location);
-  url.searchParams.set('room', gameState.roomId);
-  window.history.pushState({}, '', url);
+    const url = new URL(window.location);
+    url.searchParams.set('room', gameState.roomId);
+    window.history.pushState({}, '', url);
+  }
 }
 
 function requestLeaveRoom() {
@@ -636,6 +652,9 @@ function requestLeaveRoom() {
   elements.leaveRoomMessage.textContent = gameState.currentState === 'waiting'
     ? '退出后将返回大厅并释放座位。若本局已开始，将由系统托管至本局结束。'
     : '本局尚未结束，退出后将由系统托管至本局结束并结算，随后释放座位。本局结束前不能重新加入此房间。';
+  if (peerMode && window.accountLobby.host) {
+    elements.leaveRoomMessage.textContent = '你是房主。退出会结束房间并断开所有好友的连接。';
+  }
   elements.leaveRoomModal.classList.remove('hidden');
   elements.cancelLeaveBtn.focus();
 }
@@ -683,12 +702,14 @@ function returnToLobby({ clearLastRoom = true } = {}) {
   Object.assign(gameState, createInitialGameState(), { sessionId, playerName, currentBidder: 0, roundResolving: false });
   socket?.removeAllListeners();
   socket?.disconnect();
-  if (clearLastRoom && localStorage.getItem('sanda1-last-room') === roomId) {
-    localStorage.removeItem('sanda1-last-room');
+  if (!peerMode) {
+    if (clearLastRoom && localStorage.getItem('sanda1-last-room') === roomId) {
+      localStorage.removeItem('sanda1-last-room');
+    }
+    const url = new URL(window.location);
+    url.searchParams.delete('room');
+    window.history.replaceState({}, '', url);
   }
-  const url = new URL(window.location);
-  url.searchParams.delete('room');
-  window.history.replaceState({}, '', url);
   setJoinBusy(false);
   setLeaveBusy(false);
   elements.gameScreen.classList.remove('active');
@@ -696,14 +717,15 @@ function returnToLobby({ clearLastRoom = true } = {}) {
   elements.gameScreen.dataset.state = 'waiting';
   elements.roomIdInput.value = '';
   elements.chatInput.value = '';
-  elements.joinRoomBtn.setAttribute('aria-expanded', 'false');
+  elements.joinRoomBtn?.setAttribute('aria-expanded', 'false');
   elements.toggleHistoryBtn.setAttribute('aria-expanded', 'false');
   elements.toggleHistoryBtn.classList.remove('active');
   applyChatVisibility();
-  for (const panel of [elements.joinRoomPanel, elements.resultModal, elements.leaveRoomModal,
+  for (const panel of [elements.resultModal, elements.leaveRoomModal,
     elements.bidPanel, elements.trumpPanel, elements.bottomCardsPanel, elements.bidHistory,
     elements.scorePanel, elements.trumpDisplay, elements.tableBottomDeck, elements.earlyFinishPanel,
     elements.playHistory]) panel.classList.add('hidden');
+  if (!peerMode) elements.joinRoomPanel.classList.add('hidden');
   for (const panel of [elements.myHand, elements.bottomCardsDisplay, elements.playedCardsArea,
     elements.bidList, elements.playHistoryList, elements.chatMessages, elements.resultContent]) panel.innerHTML = '';
   for (let seat = 0; seat < 4; seat += 1) clearSeatDisplay(seat);

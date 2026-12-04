@@ -1,6 +1,5 @@
 ﻿// @ts-check
 
-const { randomUUID } = require('node:crypto');
 const {
   createRoom,
   normalizeSettlementSettings
@@ -142,7 +141,7 @@ function registerRoomLifecycleEvents({ io, socket, rooms, getRoomState, startGam
     const sessionId = user.id;
 
     let roomId;
-    do { roomId = randomUUID().slice(0, 8); } while (rooms.has(roomId));
+    do { roomId = globalThis.crypto.randomUUID().slice(0, 8); } while (rooms.has(roomId));
     const room = /** @type {any} */ (createRoom(roomId));
     room.settlementSettings = normalizeSettlementSettings(
       /** @type {{ settlementSettings?: unknown } | null | undefined} */ (playerPayload)?.settlementSettings
@@ -303,7 +302,7 @@ function registerRoomLifecycleEvents({ io, socket, rooms, getRoomState, startGam
         player.disconnected = true;
         player.isReady = false;
         // Private game events must never reach this socket in its next room.
-        player.id = `left-${randomUUID()}`;
+        player.id = `left-${globalThis.crypto.randomUUID()}`;
       }
       if (room.players.every((/** @type {any} */ candidate) => candidate.leftRoom)) {
         deleteRoom(room);

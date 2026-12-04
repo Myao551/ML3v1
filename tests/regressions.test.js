@@ -29,23 +29,14 @@ function harness() {
   const broadcasts = [];
   let connection;
   const io = { on(event, handler) { if (event === 'connection') connection = handler; }, to(target) { return { emit(event, payload) { broadcasts.push({ target, event, payload: JSON.parse(JSON.stringify(payload ?? null)) }); } }; } };
-  const express = () => ({ disable() {}, use() {} });
-  express.json = express.static = () => () => {};
-  const serverPath = path.join(__dirname, '..', 'server.js');
-  const req = createRequire(serverPath);
+  const runtimePath = path.join(__dirname, '..', 'src', 'game', 'runtime.cjs');
+  const req = createRequire(runtimePath);
   class ClockDate extends Date { static now() { return time; } }
-  const context = vm.createContext({ console: { log() {} }, process: { env: {} }, __dirname: path.dirname(serverPath),
+  const context = vm.createContext({
+    crypto: globalThis.crypto,
     Date: ClockDate,
     setTimeout(fn, delay) { const id = ++timerId; timers.set(id, { fn, delay, at: time + delay }); return id; },
-    clearTimeout(id) { timers.delete(id); },
-    require(name) {
-      if (name === 'express') return express;
-      if (name === 'http') return { createServer() { return { listen() {} }; } };
-      if (name === 'socket.io') return () => io;
-      // Load handlers in the same VM so their timers are deterministic too.
-      if (name.startsWith('./src/')) return load(path.join(path.dirname(serverPath), name + '.js'));
-      return req(name);
-    }
+    clearTimeout(id) { timers.delete(id); }
   });
   const cache = new Map();
   function load(filename) {
@@ -56,8 +47,9 @@ function harness() {
     fn(localRequire, module, module.exports);
     return module.exports;
   }
-  vm.runInContext(fs.readFileSync(serverPath, 'utf8'), context);
-  const rooms = vm.runInContext('rooms', context);
+  const rooms = new Map();
+  const { endGame, scheduleTurn } = load(runtimePath).createGameRuntime(io, rooms);
+  const { resetRoomForNextGame } = load(path.join(path.dirname(runtimePath), 'room-state.js'));
   function connect(id, userId = id) {
     const handlers = {};
     const socket = { id, handlers, nsp: { sockets }, events: [], roomId: null,
@@ -78,7 +70,7 @@ function harness() {
     return { players, room: rooms.get(roomId) };
   }
   function fire(id) { const timer = timers.get(id); assert.ok(timer, `timer ${id} exists`); timers.delete(id); time = Math.max(time, timer.at); timer.fn(); }
-  return { context, rooms, timers, connect, fourPlayers, fire, broadcasts, run(code) { return vm.runInContext(code, context); } };
+  return { rooms, timers, connect, fourPlayers, fire, broadcasts, resetRoomForNextGame, endGame, scheduleTurn };
 }
 
 test('quick seat prefers fuller waiting rooms and resumes the authenticated seat', () => {
@@ -237,7 +229,7 @@ test('scheduled round settlement cannot run after early finish reset', () => {
 test('waiting leave releases a seat, preserves the next bidder and permits another room', () => {
   const h = harness(); const { players, room } = h.fourPlayers();
   room.nextBidder = 2;
-  h.run(`resetRoomForNextGame(rooms.get('${room.id}'))`);
+  h.resetRoomForNextGame(room);
   players[1].send('leave-room', { roomId: room.id }, response => assert.equal(response.success, true));
   assert.equal(players[1].roomId, null);
   assert.equal(room.players.map(p => p.seat).join(','), '0,1,2');
@@ -254,7 +246,7 @@ test('waiting leave releases a seat, preserves the next bidder and permits anoth
 
 test('leaving the final waiting seat deletes the room and all timers; leave is idempotent', () => {
   const h = harness(); const { players, room } = h.fourPlayers();
-  h.run(`resetRoomForNextGame(rooms.get('${room.id}'))`);
+  h.resetRoomForNextGame(room);
   players.forEach(socket => socket.send('leave-room', { roomId: room.id }, response => assert.equal(response.success, true)));
   assert.equal(h.rooms.size, 0);
   assert.equal(h.timers.size, 0);
@@ -336,10 +328,10 @@ test('leaving after peers disconnect retains their reconnect window but cleans u
 test('dealer win retains first bid, dealer loss rotates it', () => {
   const h = harness(); const { room } = h.fourPlayers();
   room.dealer = 2; room.dealerScore = 100; room.scores.team = 20;
-  h.run(`endGame(rooms.get('${room.id}'))`);
+  h.endGame(room);
   assert.equal(room.nextBidder, 2);
   room.dealer = 2; room.dealerScore = 100; room.scores.team = 100;
-  h.run(`endGame(rooms.get('${room.id}'))`);
+  h.endGame(room);
   assert.equal(room.nextBidder, 3);
 });
 
@@ -379,7 +371,7 @@ test('connected dealer has no burial deadline, including after rescheduling', ()
   assert.equal(room.turnTimer, null);
   assert.equal(h.timers.size, 0);
   oldBidTimer();
-  h.run(`scheduleTurn(rooms.get('${room.id}'))`);
+  h.scheduleTurn(room);
   assert.equal(room.turnTimer, null);
   assert.equal(JSON.stringify(room.players[0].hand), handBefore);
   assert.equal(h.broadcasts.filter(event => event.event === 'turn-clock').at(-1).payload.deadline, null);
@@ -410,7 +402,7 @@ test('dealer reconnect cancels automatic burial and stale callbacks cannot bury 
 for (const phase of ['waiting', 'bidding', 'exchanging', 'choosing-trump', 'playing', 'round-resolving']) {
   test(`reconnect restores all four seats in ${phase} without redealing or leaking private cards`, () => {
     const h = harness(); const { players, room } = h.fourPlayers();
-    if (phase === 'waiting') h.run(`resetRoomForNextGame(rooms.get('${room.id}'))`);
+    if (phase === 'waiting') h.resetRoomForNextGame(room);
     if (!['waiting', 'bidding'].includes(phase)) players[0].send('place-bid', 75);
     if (['choosing-trump', 'playing', 'round-resolving'].includes(phase)) players[0].send('finish-exchange', room.players[0].hand.slice(0, 8).map(card => card.id));
     if (['playing', 'round-resolving'].includes(phase)) h.fire(room.turnTimer);
@@ -459,7 +451,7 @@ test('waiting disconnect expires after 60 seconds but an active seat survives th
   h.fire(room.players[1].disconnectTimer);
   assert.equal(room.players.length, 4);
   assert.ok(h.timers.has(room.players[1].disconnectTimer));
-  h.run(`resetRoomForNextGame(rooms.get('${room.id}'))`);
+  h.resetRoomForNextGame(room);
   h.fire(room.players[1].disconnectTimer);
   assert.equal(room.players.length, 3);
   assert.equal(room.players.some(player => player.sessionId === 's1'), false);
