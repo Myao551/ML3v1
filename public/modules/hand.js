@@ -15,6 +15,10 @@ export function updateActionButton() {
 export function renderHand() {
   const scrollLeft = elements.myHand.scrollLeft;
   elements.myHand.innerHTML = '';
+  // Reserve a complete last card and fan the others up to a readable minimum.
+  const count = gameState.hand.length;
+  elements.myHand.style.setProperty('--gaps', String(Math.max(1, count - 1)));
+  elements.myHand.style.setProperty('--row-gaps', String(Math.max(0, Math.ceil(count / 2) - 1)));
   elements.myCardCount.textContent = String(gameState.hand.length);
 
   const selectedIds = new Set(gameState.selectedCards.map(card => card.id));

@@ -509,7 +509,7 @@ test('seeded legal fallback property: valid unique cards and preserved hand acro
 function frontendHarness({ compact = false } = {}) {
   class Element {
     constructor() {
-      this.children=[]; this.dataset={}; this.style={}; this._html=''; this.textContent=''; this.value='';
+      this.children=[]; this.dataset={}; this.style={setProperty(name, value){this[name] = value;}}; this._html=''; this.textContent=''; this.value='';
       const classes = new Set();
       this.classList={ add(...names){names.forEach(name=>classes.add(name));},remove(...names){names.forEach(name=>classes.delete(name));},
         contains(name){return classes.has(name);},toggle(name,force){if(force ?? !classes.has(name))classes.add(name);else classes.delete(name);} };
@@ -555,6 +555,7 @@ test('a refreshed dealer can bury eight cards and a new client restores the curr
   players[0].send('place-bid', 75);
   const { ui, fresh } = refresh(0);
   assert.equal(ui.get('my-hand').children.length, 33);
+  assert.equal(ui.get('my-hand').style['--row-gaps'], '16');
   assert.equal(ui.get('play-btn').dataset.action, 'exchange');
   ui.run('gameState.selectedCards = gameState.hand.slice(0, 8); handlePlayBtnClick()');
   assert.equal(ui.emissions[0][0], 'finish-exchange');
@@ -565,6 +566,7 @@ test('a refreshed dealer can bury eight cards and a new client restores the curr
   players[1].send('play-cards', getAutoPlay(room, 1));
   const { ui: third } = refresh(2);
   assert.equal(third.get('my-hand').children.length, 25);
+  assert.equal(third.get('my-hand').style['--row-gaps'], '12');
   assert.equal(third.get('played-cards').children.length, 2);
   assert.equal(third.get('play-history-list').children.length, 0);
   assert.equal(third.get('hint-btn').disabled, false);

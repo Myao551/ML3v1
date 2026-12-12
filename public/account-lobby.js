@@ -183,7 +183,7 @@ export class AccountLobby {
       if (request.signal.aborted) return;
       if (this.page > 1 && !data.rooms.length) { this.page = Math.max(1, Math.ceil(data.total / data.pageSize)); this.loadRooms(); return; }
       this.renderRooms(data.rooms);
-      status.textContent = data.total ? `共 ${data.total} 个房间` : this.input('room-search').value || this.input('available-rooms').checked ? '没有符合条件的房间' : '暂无房间';
+      status.textContent = `共 ${data.total} 个房间`;
       this.$('rooms-page').textContent = `${this.page} / ${Math.max(1, Math.ceil(data.total / data.pageSize))}`;
       this.button('rooms-prev-btn').disabled = this.page <= 1;
       this.button('rooms-next-btn').disabled = this.page * data.pageSize >= data.total;
@@ -206,6 +206,11 @@ export class AccountLobby {
   renderRooms(rooms) {
     const list = this.$('room-list');
     list.replaceChildren();
+    this.$('empty-rooms').classList.toggle('hidden', rooms.length > 0);
+    if (!rooms.length) {
+      const filtered = this.input('room-search').value.trim() || this.input('available-rooms').checked;
+      this.$('empty-message').textContent = filtered ? '没有匹配的房间，试试其他筛选条件' : '还没有房间，开一桌邀请好友吧';
+    }
     const states = { waiting: '等待开局', bidding: '叫分中', exchanging: '埋牌中', 'choosing-trump': '选主中', playing: '对局中', ended: '结算中' };
     for (const room of rooms) {
       const row = document.createElement('li'); row.className = 'lobby-room';

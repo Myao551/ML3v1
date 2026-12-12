@@ -1,6 +1,14 @@
 # Interface Assets
 
-## Courtyard
+## Moonlit lake
+
+The active theme uses original artwork generated for this project with OpenAI image generation.
+`moonlake.webp` is a 1672 × 941 Chinese ink landscape, encoded locally as WebP.
+`title.ttf` is the 三打一 subset of [Ma Shan Zheng](https://fonts.google.com/specimen/Ma+Shan+Zheng)
+served by Google Fonts, redistributed under the SIL Open Font License in MaShanZheng-OFL.txt.
+The spade emblem is an original SVG.
+
+## Courtyard (previous theme)
 
 `courtyard.webp` is original artwork generated with the built-in OpenAI image
 generation tool for this game's light theme. It is stored locally, 1536 x 1024,
