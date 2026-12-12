@@ -1,36 +1,46 @@
 // @ts-check
 
-/**
- * @param {string} roomId
- */
-function createRoom(roomId) {
+/** @returns {import('./types').GameState} */
+function createGameState(firstBidder = 0) {
   return {
-    id: roomId,
-    players: [],
+    turnTimer: null,
+    roundTimer: null,
+    turnKey: null,
+    deadline: null,
     state: 'waiting',
     deck: [],
     bottomCards: [],
-    currentBidder: 0,
+    currentBidder: firstBidder,
     currentBid: 100,
     dealer: null,
     trumpSuit: null,
     isNoTrump: false,
-    currentPlayer: 0,
+    currentPlayer: firstBidder,
     currentRound: [],
     roundResolving: false,
     roundWinner: null,
     scores: { team: 0 },
     scoringCards: [],
     dealerScore: 0,
-    settlementSettings: { baseScore: 1, levelScore: 1 },
     roundScores: [],
     bidHistory: [],
     passedBidders: new Set(),
     hasValidBid: false,
     earlyFinishVotes: new Set(),
     earlyFinishOffered: false,
+    lastWinner: null
+  };
+}
+
+/** @param {string} roomId @returns {import('./types').Room} */
+function createRoom(roomId) {
+  return {
+    ...createGameState(),
+    id: roomId,
+    players: [],
+    settlementSettings: { baseScore: 1, levelScore: 1 },
+    cleanupTimer: null,
     gameNumber: 1,
-    lastWinner: null,
     nextBidder: 0
   };
 }
@@ -50,6 +60,7 @@ function normalizeSettlementSettings(settings) {
 }
 
 module.exports = {
+  createGameState,
   createRoom,
   normalizeSettlementSettings
 };

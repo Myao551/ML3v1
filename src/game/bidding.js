@@ -3,17 +3,17 @@
 /** @typedef {import('./cards').Card} Card */
 
 /**
- * @param {any} room
+ * @param {import('./types').Room} room
  * @returns {number[]}
  */
 function getActiveBidders(room) {
   return room.players
-    .map((/** @type {any} */ _, /** @type {number} */ index) => index)
-    .filter((/** @type {number} */ index) => !room.passedBidders.has(index));
+    .map((_, index) => index)
+    .filter((index) => !room.passedBidders.has(index));
 }
 
 /**
- * @param {any} room
+ * @param {import('./types').Room} room
  * @returns {number}
  */
 function getNextBidder(room) {
@@ -29,7 +29,7 @@ function getNextBidder(room) {
 }
 
 /**
- * @param {any} room
+ * @param {import('./types').Room} room
  * @param {unknown} bid
  * @returns {boolean}
  */
@@ -63,7 +63,7 @@ function getConstantTrumpCompareValue(card) {
 /**
  * @typedef {{
  *   index: number;
- *   player: any;
+ *   player: import('./types').Player;
  *   count: number;
  *   values: number[];
  * }} AllPassStanding
@@ -88,11 +88,11 @@ function compareAllPassLoser(a, b) {
 }
 
 /**
- * @param {any} room
+ * @param {import('./types').Room} room
  * @returns {AllPassStanding[]}
  */
 function getAllPassStandings(room) {
-  return room.players.map((/** @type {any} */ player, /** @type {number} */ index) => {
+  return room.players.map((player, index) => {
     const trumps = getConstantTrumpCards(player.hand);
     return {
       index,

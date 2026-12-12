@@ -75,10 +75,16 @@ test('real server persists accounts across restart and authorizes four-player ro
   const hand = await dealt; assert.equal(hand.length, 25);
   const oldSocketId = sockets[3].id;
   const connected = event(sockets[3], 'connect'); sockets[3].io.engine.close(); await connected;
+  const snapshots = [];
+  sockets[3].on('room-update', value => snapshots.push(value));
+  const clock = event(sockets[3], 'turn-clock');
   const restoredHand = event(sockets[3], 'hand-sorted');
   const restored = await ack(sockets[3], 'quick-join');
   assert.equal(restored.success, true); assert.notEqual(restored.playerId, oldSocketId);
   assert.deepEqual(await restoredHand, hand);
+  await clock;
+  assert.equal(snapshots.length, 1);
+  assert.equal(snapshots[0].state, 'bidding');
   assert.equal((await ack(sockets[3], 'join-room', room.roomId, {})).success, true);
   assert.equal((await ack(sockets[3], 'leave-room', { roomId: room.roomId })).success, true);
   const newRoom = await ack(sockets[3], 'create-room', {}); assert.equal(newRoom.success, true);

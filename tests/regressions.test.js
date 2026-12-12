@@ -1,9 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
+const { loadBrowser } = require('./browser-modules');
 const vm = require('node:vm');
-const { createRequire } = require('node:module');
+const { registerGameServer } = require('../src/socket/game-server');
+const { resetRoomForNextGame } = require('../src/game/room-state');
 const { createDeck, getCardValue } = require('../src/game/cards');
 const { analyzePlay, doesPlayBeat, validatePlay, resolveCards, getAutoPlay } = require('../src/game/play-rules');
 const { createRoom } = require('../src/game/rooms');
@@ -28,36 +28,24 @@ function harness() {
   const sockets = new Map();
   const broadcasts = [];
   let connection;
-  const io = { on(event, handler) { if (event === 'connection') connection = handler; }, to(target) { return { emit(event, payload) { broadcasts.push({ target, event, payload: JSON.parse(JSON.stringify(payload ?? null)) }); } }; } };
-  const express = () => ({ disable() {}, use() {} });
-  express.json = express.static = () => () => {};
-  const serverPath = path.join(__dirname, '..', 'server.js');
-  const req = createRequire(serverPath);
-  class ClockDate extends Date { static now() { return time; } }
-  const context = vm.createContext({ console: { log() {} }, process: { env: {} }, __dirname: path.dirname(serverPath),
-    Date: ClockDate,
-    setTimeout(fn, delay) { const id = ++timerId; timers.set(id, { fn, delay, at: time + delay }); return id; },
-    clearTimeout(id) { timers.delete(id); },
-    require(name) {
-      if (name === 'express') return express;
-      if (name === 'http') return { createServer() { return { listen() {} }; } };
-      if (name === 'socket.io') return () => io;
-      // Load handlers in the same VM so their timers are deterministic too.
-      if (name.startsWith('./src/')) return load(path.join(path.dirname(serverPath), name + '.js'));
-      return req(name);
+  const io = {
+    on(event, handler) { if (event === 'connection') connection = handler; },
+    to(target) {
+      return { emit(event, payload) {
+        const data = JSON.parse(JSON.stringify(payload ?? null));
+        broadcasts.push({ target, event, payload: data });
+        for (const socket of sockets.values()) {
+          if (socket.roomId === target || socket.id === target) socket.emit(event, data);
+        }
+      } };
     }
-  });
-  const cache = new Map();
-  function load(filename) {
-    if (cache.has(filename)) return cache.get(filename).exports;
-    const module = { exports: {} }; cache.set(filename, module);
-    const localRequire = name => name.startsWith('.') ? load(path.resolve(path.dirname(filename), name) + '.js') : req(name);
-    const fn = vm.runInContext(`(function(require,module,exports){${fs.readFileSync(filename, 'utf8')}\n})`, context);
-    fn(localRequire, module, module.exports);
-    return module.exports;
-  }
-  vm.runInContext(fs.readFileSync(serverPath, 'utf8'), context);
-  const rooms = vm.runInContext('rooms', context);
+  };
+  const clock = {
+    now: () => time,
+    setTimeout(fn, delay) { const id = ++timerId; timers.set(id, { fn, delay, at: time + delay }); return id; },
+    clearTimeout(id) { timers.delete(id); }
+  };
+  const { rooms, game } = registerGameServer(io, clock);
   function connect(id, userId = id) {
     const handlers = {};
     const socket = { id, handlers, nsp: { sockets }, events: [], roomId: null,
@@ -78,7 +66,7 @@ function harness() {
     return { players, room: rooms.get(roomId) };
   }
   function fire(id) { const timer = timers.get(id); assert.ok(timer, `timer ${id} exists`); timers.delete(id); time = Math.max(time, timer.at); timer.fn(); }
-  return { context, rooms, timers, connect, fourPlayers, fire, broadcasts, run(code) { return vm.runInContext(code, context); } };
+  return { game, clock, rooms, timers, connect, fourPlayers, fire, broadcasts };
 }
 
 test('quick seat prefers fuller waiting rooms and resumes the authenticated seat', () => {
@@ -183,6 +171,24 @@ test('short suits can mix discards; void players can discard unmatched trumps wi
   assert.equal(doesPlayBeat({ cards: played }, { cards: lead }, analyzePlay(lead, 'spades', false), 'spades', false), false);
 });
 
+test('game commands work without a socket and keep the last valid bid after three passes', () => {
+  const h = harness();
+  const { room } = h.fourPlayers();
+  const { game } = h;
+  game.placeBid(room, 1, 75);
+  assert.equal(room.bidHistory.length, 0);
+  assert.equal(game.placeBid(room, 0, 99), '叫分无效');
+  game.placeBid(room, 0, 95);
+  for (let seat = 1; seat < 4; seat++) game.placeBid(room, seat, 'pass');
+  assert.equal(room.dealer, 0);
+  assert.equal(room.dealerScore, 95);
+  game.finishExchange(room, 0, room.players[0].hand.slice(0, 8));
+  game.chooseTrump(room, 0, 'hearts', false);
+  game.playCards(room, 0, game.suggestPlay(room, 0).cardIds);
+  assert.equal(room.currentPlayer, 1);
+  assert.equal(room.currentRound.length, 1);
+});
+
 test('three passes then 100 makes the sole bidder dealer immediately', () => {
   const h = harness(); const { players, room } = h.fourPlayers();
   players.slice(0, 3).forEach(s => s.send('place-bid', 'pass'));
@@ -237,7 +243,7 @@ test('scheduled round settlement cannot run after early finish reset', () => {
 test('waiting leave releases a seat, preserves the next bidder and permits another room', () => {
   const h = harness(); const { players, room } = h.fourPlayers();
   room.nextBidder = 2;
-  h.run(`resetRoomForNextGame(rooms.get('${room.id}'))`);
+  resetRoomForNextGame(room, h.clock);
   players[1].send('leave-room', { roomId: room.id }, response => assert.equal(response.success, true));
   assert.equal(players[1].roomId, null);
   assert.equal(room.players.map(p => p.seat).join(','), '0,1,2');
@@ -254,7 +260,7 @@ test('waiting leave releases a seat, preserves the next bidder and permits anoth
 
 test('leaving the final waiting seat deletes the room and all timers; leave is idempotent', () => {
   const h = harness(); const { players, room } = h.fourPlayers();
-  h.run(`resetRoomForNextGame(rooms.get('${room.id}'))`);
+  resetRoomForNextGame(room, h.clock);
   players.forEach(socket => socket.send('leave-room', { roomId: room.id }, response => assert.equal(response.success, true)));
   assert.equal(h.rooms.size, 0);
   assert.equal(h.timers.size, 0);
@@ -336,10 +342,10 @@ test('leaving after peers disconnect retains their reconnect window but cleans u
 test('dealer win retains first bid, dealer loss rotates it', () => {
   const h = harness(); const { room } = h.fourPlayers();
   room.dealer = 2; room.dealerScore = 100; room.scores.team = 20;
-  h.run(`endGame(rooms.get('${room.id}'))`);
+  h.game.endGame(room);
   assert.equal(room.nextBidder, 2);
   room.dealer = 2; room.dealerScore = 100; room.scores.team = 100;
-  h.run(`endGame(rooms.get('${room.id}'))`);
+  h.game.endGame(room);
   assert.equal(room.nextBidder, 3);
 });
 
@@ -379,7 +385,7 @@ test('connected dealer has no burial deadline, including after rescheduling', ()
   assert.equal(room.turnTimer, null);
   assert.equal(h.timers.size, 0);
   oldBidTimer();
-  h.run(`scheduleTurn(rooms.get('${room.id}'))`);
+  h.game.scheduleTurn(room);
   assert.equal(room.turnTimer, null);
   assert.equal(JSON.stringify(room.players[0].hand), handBefore);
   assert.equal(h.broadcasts.filter(event => event.event === 'turn-clock').at(-1).payload.deadline, null);
@@ -410,7 +416,7 @@ test('dealer reconnect cancels automatic burial and stale callbacks cannot bury 
 for (const phase of ['waiting', 'bidding', 'exchanging', 'choosing-trump', 'playing', 'round-resolving']) {
   test(`reconnect restores all four seats in ${phase} without redealing or leaking private cards`, () => {
     const h = harness(); const { players, room } = h.fourPlayers();
-    if (phase === 'waiting') h.run(`resetRoomForNextGame(rooms.get('${room.id}'))`);
+    if (phase === 'waiting') resetRoomForNextGame(room, h.clock);
     if (!['waiting', 'bidding'].includes(phase)) players[0].send('place-bid', 75);
     if (['choosing-trump', 'playing', 'round-resolving'].includes(phase)) players[0].send('finish-exchange', room.players[0].hand.slice(0, 8).map(card => card.id));
     if (['playing', 'round-resolving'].includes(phase)) h.fire(room.turnTimer);
@@ -437,7 +443,9 @@ for (const phase of ['waiting', 'bidding', 'exchanging', 'choosing-trump', 'play
       assert.equal(h.timers.has(removalTimer), false);
       assert.equal(room.deadline, phase === 'exchanging' ? null : deadline);
       assert.equal(JSON.stringify(room.players.map(player => player.hand)), expectedHands);
-      const snapshot = fresh.events.find(event => event.event === 'room-update').data;
+      const updates = fresh.events.filter(event => event.event === 'room-update');
+      assert.equal(updates.length, 1);
+      const snapshot = updates[0].data;
       assert.equal(snapshot.state, room.state);
       assert.equal(JSON.stringify(snapshot.currentRound), JSON.stringify(room.currentRound));
       assert.equal(snapshot.players.some(player => 'hand' in player || 'sessionId' in player), false);
@@ -446,7 +454,8 @@ for (const phase of ['waiting', 'bidding', 'exchanging', 'choosing-trump', 'play
       const hasEvent = name => fresh.events.some(event => event.event === name);
       assert.equal(hasEvent('exchange-cards'), phase === 'exchanging' && index === 0);
       assert.equal(hasEvent('choose-trump-request'), phase === 'choosing-trump' && index === 0);
-      if (phase === 'bidding') assert.ok(hasEvent('bid-update'));
+      assert.equal(hasEvent('bid-update') || hasEvent('game-start'), false);
+      assert.deepEqual(snapshot.bidHistory, JSON.parse(JSON.stringify(room.bidHistory)));
       if (phase === 'playing') assert.equal(snapshot.earlyFinishVoters.join(','), '2');
       if (phase === 'round-resolving') assert.equal(snapshot.roundResolving, true);
     }
@@ -459,7 +468,7 @@ test('waiting disconnect expires after 60 seconds but an active seat survives th
   h.fire(room.players[1].disconnectTimer);
   assert.equal(room.players.length, 4);
   assert.ok(h.timers.has(room.players[1].disconnectTimer));
-  h.run(`resetRoomForNextGame(rooms.get('${room.id}'))`);
+  resetRoomForNextGame(room, h.clock);
   h.fire(room.players[1].disconnectTimer);
   assert.equal(room.players.length, 3);
   assert.equal(room.players.some(player => player.sessionId === 's1'), false);
@@ -525,10 +534,71 @@ function frontendHarness({ compact = false } = {}) {
     io:()=>socket,setTimeout(fn){timers.push(fn);return timers.length;},clearTimeout(){},setInterval(){return 1;},clearInterval(){},
     localStorage:{getItem(key){return storage.get(key) ?? null;},setItem(key,value){storage.set(key,value);},removeItem(key){storage.delete(key);}},
     URL,window:{location,matchMedia(){return {matches:compact,addEventListener(){}};},history:{replaceState(_state,_title,url){location.href=String(url);}}},Date});
-  vm.runInContext(fs.readFileSync(path.join(__dirname,'../public/game.js'),'utf8'),ctx);
+  Object.assign(ctx, loadBrowser(ctx));
   vm.runInContext("connectSocket(); gameState.players = [{name:'玩家',isDealer:false}]; gameState.seat = 0;",ctx);
   return {nodes,get,handlers,timers,socket,emissions,storage,location,run(code){return vm.runInContext(code,ctx);}};
 }
+
+test('a refreshed dealer can bury eight cards and a new client restores the current trick without replaying history', () => {
+  const h = harness();
+  const { room, players } = h.fourPlayers();
+  function refresh(seat) {
+    players[seat].disconnect();
+    const fresh = h.connect('new-' + seat, 's' + seat);
+    const ui = frontendHarness();
+    ui.run(`gameState.roomId='${room.id}'; gameState.playerId='${fresh.id}';`);
+    fresh.send('rejoin-room', { roomId: room.id }, result => assert.ok(result.success));
+    for (const { event, data } of fresh.events) ui.handlers[event]?.(data);
+    return { ui, fresh };
+  }
+
+  players[0].send('place-bid', 75);
+  const { ui, fresh } = refresh(0);
+  assert.equal(ui.get('my-hand').children.length, 33);
+  assert.equal(ui.get('play-btn').dataset.action, 'exchange');
+  ui.run('gameState.selectedCards = gameState.hand.slice(0, 8); handlePlayBtnClick()');
+  assert.equal(ui.emissions[0][0], 'finish-exchange');
+  assert.equal(ui.emissions[0][1].length, 8);
+  fresh.send(...ui.emissions[0]);
+  fresh.send('choose-trump', 'hearts', false);
+  fresh.send('play-cards', getAutoPlay(room, 0));
+  players[1].send('play-cards', getAutoPlay(room, 1));
+  const { ui: third } = refresh(2);
+  assert.equal(third.get('my-hand').children.length, 25);
+  assert.equal(third.get('played-cards').children.length, 2);
+  assert.equal(third.get('play-history-list').children.length, 0);
+  assert.equal(third.get('hint-btn').disabled, false);
+  assert.equal(third.get('trump-display').dataset.suit, 'hearts');
+  assert.equal(third.run('gameState.currentRound.length'), 2);
+});
+
+test('a new game resets the previous trick, votes and timers but keeps scores, stakes and first bidder', () => {
+  const h = harness();
+  const { room } = h.fourPlayers();
+  room.settlementSettings = { baseScore: 3, levelScore: 2 };
+  room.dealer = 1;
+  room.dealerScore = 90;
+  room.scores.team = 95;
+  room.earlyFinishOffered = true;
+  room.earlyFinishVotes.add(3);
+  room.currentRound.push({ player: 0, cards: [card('hearts', '5')] });
+  const oldTurn = h.timers.get(room.turnTimer).fn;
+  h.game.endGame(room);
+  const totals = room.players.map(player => player.settlementScore);
+  assert.deepEqual(totals, [7, -21, 7, 7]);
+  assert.equal(h.timers.size, 0);
+  h.game.startGame(room);
+  oldTurn();
+  assert.deepEqual(room.players.map(player => player.settlementScore), totals);
+  assert.deepEqual(room.settlementSettings, { baseScore: 3, levelScore: 2 });
+  assert.equal(room.currentBidder, 2);
+  assert.equal(room.gameNumber, 2);
+  assert.equal(room.earlyFinishVotes.size, 0);
+  assert.equal(room.earlyFinishOffered, false);
+  assert.equal(room.scores.team, 0);
+  assert.equal(room.currentRound.length + room.bidHistory.length, 0);
+  assert.equal(h.timers.size, 1);
+});
 
 test('compact screens start with chat collapsed and can reopen it', () => {
   const h = frontendHarness({ compact:true });
@@ -560,7 +630,7 @@ test('client hint selects without playing and ignores stale or manually supersed
   for (const change of ['', "gameState.currentPlayer=1", "gameState.roomId='new'", 'gameState.hand=[]',
     'gameState.selectedCards=[gameState.hand[1]]', 'gameState.socket=null']) {
     const h = frontendHarness();
-    h.run("gameState.roomId='old'; gameState.currentState='playing'; gameState.hand=[{id:'a',suit:'hearts',rank:'3'},{id:'b',suit:'hearts',rank:'4'}]; renderHand=()=>updateActionButton(); suggestPlay(); suggestPlay();");
+    h.run("gameState.roomId='old'; gameState.currentState='playing'; gameState.hand=[{id:'a',suit:'hearts',rank:'3'},{id:'b',suit:'hearts',rank:'4'}]; suggestPlay(); suggestPlay();");
     assert.equal(h.emissions.length, 1);
     assert.equal(h.emissions[0][0], 'suggest-play');
     h.run(change);
@@ -658,15 +728,14 @@ test('leaving an old window does not delete a different window room record', () 
 
 test('client receives absolute hand count once and clears only played selection',()=>{
   const h=frontendHarness();
-  h.run("gameState.hand = [{id:'a',suit:'hearts',rank:'A'},{id:'b',suit:'hearts',rank:'K'}]; gameState.selectedCards=[gameState.hand[0]]; getSeatElement = () => ({querySelector:()=>elements.myCardCount,classList:{add(){},remove(){}}}); renderSeatPlayPile=()=>{}; addPlayHistory=()=>{};");
+  h.run("gameState.hand = [{id:'a',suit:'hearts',rank:'A'},{id:'b',suit:'hearts',rank:'K'}]; gameState.selectedCards=[gameState.hand[0]];");
   h.handlers['cards-played']({player:0,cards:[card('hearts','A','a')],cardCount:1,nextPlayer:1});
-  assert.equal(h.get('my-card-count').textContent,1);
+  assert.equal(h.get('my-card-count').textContent,'1');
   assert.equal(h.run('gameState.selectedCards.length'),0);
 });
 
 test('client trick rendering schedules no stale cleanup that could erase next trick',()=>{
   const h=frontendHarness();
-  h.run('renderSeatPlayPile=()=>{}; addPlayHistory=()=>{};');
   for(let i=0;i<4;i++)h.run(`showPlayedCards(0,[{id:'${i}',suit:'hearts',rank:'3'}]);`);
   assert.equal(h.timers.length,0);
   assert.equal(h.run('gameState.currentRound.length'),4);

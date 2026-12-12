@@ -1,7 +1,7 @@
 // @ts-check
 
 /**
- * @param {any} room
+ * @param {import('./types').Room} room
  * @param {string} result
  * @param {number} finalScore
  * @returns {{
@@ -34,14 +34,14 @@ function calculateSettlement(room, result, finalScore) {
   }
 
   const unit = baseUnit * multiplier;
-  const deltas = room.players.map((/** @type {any} */ player, /** @type {number} */ index) => {
+  const deltas = room.players.map((player, index) => {
     if (index === room.dealer) {
       return result === 'dealer-lost' ? -unit * 3 : unit * 3;
     }
     return result === 'dealer-lost' ? unit : -unit;
   });
 
-  room.players.forEach((/** @type {any} */ player, /** @type {number} */ index) => {
+  room.players.forEach((player, index) => {
     player.settlementScore = (player.settlementScore || 0) + deltas[index];
   });
 
@@ -54,7 +54,7 @@ function calculateSettlement(room, result, finalScore) {
     unit,
     special,
     deltas,
-    totals: room.players.map((/** @type {any} */ player) => player.settlementScore || 0)
+    totals: room.players.map((player) => player.settlementScore || 0)
   };
 }
 

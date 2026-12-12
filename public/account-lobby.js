@@ -1,11 +1,28 @@
 /* Account cookies stay HTTP-only; this controller keeps only the public profile. */
-window.AccountLobby = class AccountLobby {
+export class AccountLobby {
+  /** @type {import('../src/client').User | null} */
+  user = null;
+  /** @type {AbortController | null} */
+  roomRequest = null;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  pollTimer;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  searchTimer;
+
+  /** @param {import('../src/client').LobbyCallbacks} callbacks */
   constructor(callbacks) {
     this.callbacks = callbacks;
-    this.user = null;
     this.page = 1;
-    this.version = 0;
-    this.$ = id => document.getElementById(id);
+    /** @param {string} id */
+    this.$ = id => {
+      const node = document.getElementById(id);
+      if (!node) throw new Error(`Missing #${id}`);
+      return node;
+    };
+    /** @param {string} id */
+    this.input = id => /** @type {HTMLInputElement} */ (this.$(id));
+    /** @param {string} id */
+    this.button = id => /** @type {HTMLButtonElement} */ (this.$(id));
     this.$('login-form').addEventListener('submit', event => this.submitAuth(event, 'login'));
     this.$('register-form').addEventListener('submit', event => this.submitAuth(event, 'register'));
     this.$('show-register-btn').addEventListener('click', () => this.showAuth('register'));
@@ -18,7 +35,7 @@ window.AccountLobby = class AccountLobby {
       if (!open) this.$('base-score-input').focus();
     });
     this.$('room-search').addEventListener('input', () => {
-      clearTimeout(this.searchTimer);
+      this.cancelRoomLoad();
       this.page = 1;
       this.searchTimer = setTimeout(() => this.loadRooms(), 250);
     });
@@ -27,7 +44,7 @@ window.AccountLobby = class AccountLobby {
     this.$('rooms-prev-btn').addEventListener('click', () => { this.page--; this.loadRooms(); });
     this.$('rooms-next-btn').addEventListener('click', () => { this.page++; this.loadRooms(); });
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && this.pollTimer) this.loadRooms();
+      if (!document.hidden && !this.roomRequest) this.loadRooms();
     });
     window.addEventListener('storage', event => {
       if (event.key !== 'sanda1-auth-change') return;
@@ -38,15 +55,17 @@ window.AccountLobby = class AccountLobby {
     });
   }
 
-  async api(url, body) {
+  /** @param {string} url @param {object} [body] @param {AbortSignal} [signal] */
+  async api(url, body, signal) {
     const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store',
       ...(body !== undefined ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
-      signal: AbortSignal.timeout(12000) });
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000) });
     const data = await response.json();
-    if (!response.ok) { const error = new Error(data.error || '请求失败，请稍后重试'); error.status = response.status; throw error; }
+    if (!response.ok) throw Object.assign(new Error(data.error || '请求失败，请稍后重试'), { status: response.status });
     return data;
   }
 
+  /** @param {string} id */
   showScreen(id) {
     document.querySelectorAll('.screen').forEach(screen => screen.classList.toggle('active', screen.id === id));
   }
@@ -72,27 +91,30 @@ window.AccountLobby = class AccountLobby {
     }
   }
 
+  /** @param {Event} event @param {'login' | 'register'} mode */
   async submitAuth(event, mode) {
     event.preventDefault();
-    const button = this.$(`${mode}-submit-btn`);
+    const button = this.button(`${mode}-submit-btn`);
     if (button.disabled) return;
-    const body = { username: this.$(`${mode}-username`).value.trim(), password: this.$(`${mode}-password`).value };
+    /** @type {{username:string; password:string; displayName?:string}} */
+    const body = { username: this.input(`${mode}-username`).value.trim(), password: this.input(`${mode}-password`).value };
     const errorBox = this.$(`${mode}-error`);
     errorBox.textContent = '';
     if (mode === 'register') {
-      body.displayName = this.$('register-name').value.trim();
-      if (body.password !== this.$('register-confirm').value) { errorBox.textContent = '两次输入的密码不一致'; return; }
+      body.displayName = this.input('register-name').value.trim();
+      if (body.password !== this.input('register-confirm').value) { errorBox.textContent = '两次输入的密码不一致'; return; }
     }
     button.disabled = true;
     try {
       const { user } = await this.api(`/api/auth/${mode}`, body);
-      this.$(`${mode}-form`).reset();
+      /** @type {HTMLFormElement} */ (this.$(`${mode}-form`)).reset();
       this.broadcastAuthChange();
       this.authenticated(user);
-    } catch (error) { errorBox.textContent = error.status ? error.message : '连接失败，请稍后重试'; }
+    } catch (error) { errorBox.textContent = error instanceof Error && 'status' in error ? error.message : '连接失败，请稍后重试'; }
     finally { button.disabled = false; }
   }
 
+  /** @param {import('../src/client').User} user */
   authenticated(user) {
     this.user = user;
     this.$('account-name').textContent = user.displayName;
@@ -112,14 +134,18 @@ window.AccountLobby = class AccountLobby {
     this.stop();
     this.showScreen('home-screen');
     this.loadRooms();
-    this.pollTimer = setInterval(() => { if (!document.hidden) this.loadRooms(); }, 5000);
+  }
+
+  cancelRoomLoad() {
+    clearTimeout(this.pollTimer);
+    clearTimeout(this.searchTimer);
+    this.roomRequest?.abort();
+    this.roomRequest = null;
   }
 
   stop() {
-    clearInterval(this.pollTimer);
-    clearTimeout(this.searchTimer);
-    this.pollTimer = null;
-    this.version++;
+    this.cancelRoomLoad();
+    this.button('refresh-rooms-btn').disabled = false;
   }
 
   expire() {
@@ -131,7 +157,7 @@ window.AccountLobby = class AccountLobby {
   }
 
   async logout() {
-    const button = this.$('logout-btn');
+    const button = this.button('logout-btn');
     button.disabled = true;
     try {
       await this.api('/api/auth/logout', {});
@@ -146,26 +172,37 @@ window.AccountLobby = class AccountLobby {
 
   async loadRooms() {
     if (!this.user || !this.$('home-screen').classList.contains('active')) return;
-    const version = ++this.version;
+    this.cancelRoomLoad();
+    const request = new AbortController();
+    this.roomRequest = request;
     const status = this.$('lobby-status');
-    const params = new URLSearchParams({ q: this.$('room-search').value.trim(), available: String(this.$('available-rooms').checked), page: String(this.page) });
-    this.$('refresh-rooms-btn').disabled = true;
+    const params = new URLSearchParams({ q: this.input('room-search').value.trim(), available: String(this.input('available-rooms').checked), page: String(this.page) });
+    this.button('refresh-rooms-btn').disabled = true;
     try {
-      const data = await this.api(`/api/rooms?${params}`);
-      if (version !== this.version) return;
+      const data = await this.api(`/api/rooms?${params}`, undefined, request.signal);
+      if (request.signal.aborted) return;
       if (this.page > 1 && !data.rooms.length) { this.page = Math.max(1, Math.ceil(data.total / data.pageSize)); this.loadRooms(); return; }
       this.renderRooms(data.rooms);
-      status.textContent = data.total ? `共 ${data.total} 个房间` : this.$('room-search').value || this.$('available-rooms').checked ? '没有符合条件的房间' : '暂无房间';
+      status.textContent = data.total ? `共 ${data.total} 个房间` : this.input('room-search').value || this.input('available-rooms').checked ? '没有符合条件的房间' : '暂无房间';
       this.$('rooms-page').textContent = `${this.page} / ${Math.max(1, Math.ceil(data.total / data.pageSize))}`;
-      this.$('rooms-prev-btn').disabled = this.page <= 1;
-      this.$('rooms-next-btn').disabled = this.page * data.pageSize >= data.total;
+      this.button('rooms-prev-btn').disabled = this.page <= 1;
+      this.button('rooms-next-btn').disabled = this.page * data.pageSize >= data.total;
     } catch (error) {
-      if (version !== this.version) return;
-      if (error.status === 401) { this.expire(); return; }
+      if (request.signal.aborted) return;
+      if (error instanceof Error && 'status' in error && error.status === 401) { this.expire(); return; }
       status.textContent = '房间列表更新失败，请刷新重试';
-    } finally { if (version === this.version) this.$('refresh-rooms-btn').disabled = false; }
+    } finally {
+      if (this.roomRequest === request) {
+        this.roomRequest = null;
+        this.button('refresh-rooms-btn').disabled = false;
+        this.pollTimer = setTimeout(() => {
+          if (!document.hidden) this.loadRooms();
+        }, 5000);
+      }
+    }
   }
 
+  /** @param {import('../src/client').RoomListing[]} rooms */
   renderRooms(rooms) {
     const list = this.$('room-list');
     list.replaceChildren();
@@ -188,4 +225,4 @@ window.AccountLobby = class AccountLobby {
       row.append(identity, count, stakes, state, button); list.append(row);
     }
   }
-};
+}

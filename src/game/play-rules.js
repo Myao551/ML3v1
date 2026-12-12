@@ -316,7 +316,7 @@ function getBottomMultiplier(analysis) {
 }
 
 /**
- * @param {any} room
+ * @param {import('./types').Room} room
  * @param {Card[]} cards
  * @param {number} playerIndex
  * @returns {{ valid: boolean; message?: string }}
@@ -366,7 +366,7 @@ function validatePlay(room, cards, playerIndex) {
 
 /** Resolve IDs against the authoritative hand; never trust submitted faces.
  * @param {Card[]} hand
- * @param {any} submitted
+ * @param {unknown} submitted
  * @returns {Card[] | null}
  */
 function resolveCards(hand, submitted) {
@@ -384,7 +384,7 @@ function resolveCards(hand, submitted) {
 }
 
 /** Deterministic legal fallback. Prefer low cards; preserve required pairs/runs.
- * @param {any} room
+ * @param {import('./types').Room} room
  * @param {number} playerIndex
  * @returns {Card[]}
  */

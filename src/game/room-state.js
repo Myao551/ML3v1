@@ -1,14 +1,16 @@
 // @ts-check
+const { createGameState } = require('./rooms');
+const { systemClock } = require('./clock');
+/** @typedef {import('./types').Room} Room */
 
 /**
- * @param {any} room
- * @returns {any}
+ * @param {Room} room
  */
 function getRoomState(room) {
   return {
     id: room.id,
     state: room.state,
-    players: room.players.map((/** @type {any} */ player) => ({
+    players: room.players.map((player) => ({
       id: player.id,
       name: player.name,
       seat: player.seat,
@@ -42,57 +44,32 @@ function getRoomState(room) {
 }
 
 /**
- * @param {any} room
+ * @param {Room} room
  */
-function resetRoomForNextGame(room) {
-  clearTimeout(room.turnTimer);
-  clearTimeout(room.roundTimer);
-  room.turnTimer = null;
-  room.roundTimer = null;
-  room.deadline = null;
-  room.turnKey = null;
-  room.state = 'waiting';
+function resetRoomForNextGame(room, clock = systemClock) {
+  clock.clearTimeout(room.turnTimer);
+  clock.clearTimeout(room.roundTimer);
   room.gameNumber += 1;
-  removeWaitingPlayers(room, (player) => !!player.leftRoom);
-  room.players.forEach((/** @type {any} */ player) => {
+  removeWaitingPlayers(room, (player) => !!player.leftRoom, clock);
+  room.players.forEach((player) => {
     player.isDealer = false;
     player.isReady = false;
     player.hand = [];
   });
-  room.scores.team = 0;
-  room.scoringCards = [];
-  room.bidHistory = [];
-  room.currentBid = 100;
-  room.dealerScore = 0;
-  room.dealer = null;
-  room.trumpSuit = null;
-  room.isNoTrump = false;
-  room.currentBidder = room.players.length ? (room.nextBidder || 0) % room.players.length : 0;
-  room.currentPlayer = room.currentBidder;
-  room.currentRound = [];
-  room.roundResolving = false;
-  room.roundScores = [];
-  room.bottomCards = [];
-  room.deck = [];
-  room.roundWinner = null;
-  room.lastWinner = null;
-  room.passedBidders = new Set();
-  room.hasValidBid = false;
-  room.earlyFinishVotes = new Set();
-  room.earlyFinishOffered = false;
+  Object.assign(room, createGameState(room.nextBidder));
 }
 
 /**
  * Remove seats only between games, preserving the next bidder by identity.
- * @param {any} room
- * @param {(player: any) => boolean} shouldRemove
+ * @param {Room} room
+ * @param {(player: import('./types').Player) => boolean} shouldRemove
  */
-function removeWaitingPlayers(room, shouldRemove) {
+function removeWaitingPlayers(room, shouldRemove, clock = systemClock) {
   const previous = room.players;
   const start = (room.nextBidder || 0) % (previous.length || 1);
-  room.players = previous.filter((/** @type {any} */ player) => {
+  room.players = previous.filter((player) => {
     if (!shouldRemove(player)) return true;
-    clearTimeout(player.disconnectTimer);
+    clock.clearTimeout(player.disconnectTimer);
     player.disconnectTimer = null;
     return false;
   });
@@ -101,8 +78,8 @@ function removeWaitingPlayers(room, shouldRemove) {
     const candidate = previous[(start + offset) % previous.length];
     if (room.players.includes(candidate)) { nextPlayer = candidate; break; }
   }
-  room.players.forEach((/** @type {any} */ player, /** @type {number} */ seat) => { player.seat = seat; });
-  room.nextBidder = Math.max(0, room.players.indexOf(nextPlayer));
+  room.players.forEach((player, seat) => { player.seat = seat; });
+  room.nextBidder = nextPlayer ? room.players.indexOf(nextPlayer) : 0;
   room.currentBidder = room.nextBidder;
   room.currentPlayer = room.nextBidder;
 }

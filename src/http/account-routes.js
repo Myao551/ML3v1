@@ -8,7 +8,7 @@ function isAllowedOrigin(origin, expected) { return !origin || origin === expect
 /**
  * @param {{ app: import('express').Express; io: import('socket.io').Server;
  * auth: Awaited<ReturnType<import('../auth/service').createAuthService>>;
- * rooms: Map<string, any>; production: boolean; publicOrigin?: string }} deps
+ * rooms: Map<string, import('../game/types').Room>; production: boolean; publicOrigin?: string }} deps
  */
 function installAccountRoutes({ app, io, auth, rooms, production, publicOrigin }) {
   if (production) app.set('trust proxy', 1);
@@ -62,13 +62,20 @@ function installAccountRoutes({ app, io, auth, rooms, production, publicOrigin }
     if (!session) { res.status(401).json({ error: '请先登录' }); return; }
     const query = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase().slice(0, 64) : '';
     const availableOnly = req.query.available === 'true';
-    const summaries = [...rooms.values()].map(room => {
-      const ownSeat = room.players.find((/** @type {any} */ player) => player.sessionId === session.user.id);
+    const summaries = [];
+    for (const room of rooms.values()) {
+      const host = room.players[0]?.name || '';
+      if (query && !room.id.includes(query) && !host.toLowerCase().includes(query)) continue;
+      const ownSeat = room.players.find((player) => player.sessionId === session.user.id);
       const rejoinable = !!ownSeat && !ownSeat.leftRoom;
-      return { id: room.id, host: room.players[0]?.name || '', playerCount: room.players.length, capacity: 4,
+      const joinable = rejoinable || (!ownSeat && room.state === 'waiting' && room.players.length < 4);
+      if (availableOnly && !joinable) continue;
+      summaries.push({
+        id: room.id, host, playerCount: room.players.length, capacity: 4,
         state: room.state, baseScore: room.settlementSettings.baseScore, levelScore: room.settlementSettings.levelScore,
-        rejoinable, joinable: rejoinable || (!ownSeat && room.state === 'waiting' && room.players.length < 4) };
-    }).filter(room => (!query || room.id.includes(query) || room.host.toLowerCase().includes(query)) && (!availableOnly || room.joinable));
+        rejoinable, joinable
+      });
+    }
     summaries.sort((a, b) => Number(b.rejoinable) - Number(a.rejoinable) || Number(b.joinable) - Number(a.joinable) || a.id.localeCompare(b.id));
     const page = Math.max(1, Math.min(100000, Number.parseInt(String(req.query.page), 10) || 1));
     res.json({ rooms: summaries.slice((page - 1) * 20, page * 20), total: summaries.length, page, pageSize: 20 });

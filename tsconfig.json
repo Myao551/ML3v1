@@ -8,13 +8,13 @@
     "target": "ES2022",
     "moduleResolution": "node16",
     "esModuleInterop": true,
-    "skipLibCheck": true,
     "types": ["node"]
   },
   "include": [
     "src/**/*.js",
     "src/**/*.d.ts",
-    "public/modules/**/*.js",
+    "public/**/*.js",
+    "server.js",
     "auth-store.js"
   ]
 }

@@ -150,16 +150,28 @@ Railway 和 Fly.io 也支持长连接服务，可以直接部署本项目的 Nod
 
 ```text
 .
-├── package.json
-├── server.js
-├── render.yaml
-├── README.md
-├── 三打一.md
-└── public/
-    ├── index.html
-    ├── style.css
-    └── game.js
+├── server.js                 # Express、Socket.IO 和账号服务入口
+├── src/
+│   ├── auth/                 # 账号和会话
+│   ├── http/                 # 账号、大厅 HTTP 接口
+│   ├── socket/               # 连接、座位、重连、游戏事件适配
+│   ├── game/
+│   │   ├── game.js           # 真人和托管共用的对局操作
+│   │   ├── turns.js          # 操作计时和延迟结算
+│   │   ├── rounds.js         # 每轮记分与整局结算
+│   │   ├── rooms.js          # 创建房间和单局初始状态
+│   │   └── room-state.js     # 公开快照和跨局重置
+│   ├── events.d.ts           # 客户端和服务端共用的消息类型
+│   └── client.d.ts           # 客户端状态及操作类型
+├── public/
+│   ├── index.html
+│   ├── game.js               # 页面初始化与事件绑定
+│   ├── account-lobby.js      # 登录、注册和大厅轮询
+│   └── modules/              # 连接、房间视图、手牌、牌桌、叫分和结算
+└── tests/
 ```
+
+浏览器直接加载 ES 模块，无需构建。重连时，服务端先确认玩家身份，再向全桌广播一次 `room-update`。手牌和庄家操作提示单独发送给本人。客户端通过 `applyRoomSnapshot` 恢复当前阶段和桌面，避免把已有出牌再次写入历史。
 
 ## 技术栈
 
@@ -190,4 +202,4 @@ npm test
 npm run typecheck
 ```
 
-测试覆盖账号校验、密码哈希、SQLite 重开及真实进程重启持久化、PostgreSQL 查询适配（pg-mem）、Cookie/来源校验/限流、注销与登录轮换撤销 WebSocket、大厅搜索分页、快速入座、出牌提示与过期响应，以及服务端牌面权威性、叫分、拖拉机、跟牌、断线重连、超时托管、结算竞态和客户端状态回归。pg-mem 不等同于真实线上 PostgreSQL，首次部署还需执行上述重启验收。`typecheck` 的范围以 `tsconfig.json` 为准，目前主要覆盖 `src` 模块。
+测试覆盖账号校验、密码哈希、SQLite 重开及真实进程重启持久化、PostgreSQL 查询适配（pg-mem）、Cookie/来源校验/限流、注销与登录轮换撤销 WebSocket、大厅搜索分页、快速入座、出牌提示与过期响应，以及服务端牌面权威性、叫分、拖拉机、跟牌、断线重连、超时托管、结算竞态和客户端状态回归。pg-mem 不等同于真实线上 PostgreSQL，首次部署还需执行上述重启验收。`typecheck` 的范围以 `tsconfig.json` 为准，覆盖 `server.js`、`src/` 和 `public/` 中的 JavaScript 代码及共享类型。测试还覆盖慢网轮询、单次重连快照、埋牌与出牌阶段的界面恢复，以及下一局状态重置。
